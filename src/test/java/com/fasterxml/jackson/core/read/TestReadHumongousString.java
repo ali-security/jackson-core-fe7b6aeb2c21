@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 class TestReadHumongousString extends JUnit5TestBase
 {
     // disabled because it takes too much memory to run
-    @Disabled
+    @Disabled("Upstream: takes too much memory to run")
     // Since we might get infinite loop:
     @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     @Test
