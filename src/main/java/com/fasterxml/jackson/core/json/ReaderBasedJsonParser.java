@@ -1834,13 +1834,26 @@ public class ReaderBasedJsonParser
 
     private String _parseName2(int startPtr, int hash, int endChar) throws IOException
     {
-        _textBuffer.resetWithShared(_inputBuffer, startPtr, _inputPtr - startPtr);
+        // 26-Dec-2026, tatu: [core#1951] Validate already scanned part before it gets copied:
+        //   for `char[]` input it may be the whole (over-long) name
+        final int prefixLen = _inputPtr - startPtr;
+        _streamReadConstraints.validateNameLength(prefixLen);
+        _textBuffer.resetWithShared(_inputBuffer, startPtr, prefixLen);
 
         /* Output pointers; calls will also ensure that the buffer is
          * not shared and has room for at least one more char.
          */
         char[] outBuf = _textBuffer.getCurrentSegment();
         int outPtr = _textBuffer.getCurrentSegmentSize();
+        // 28-Jul-2026, tinyb0y: [core#1643] Track total length accumulated so far so we
+        //   can validate against `maxNameLength` incrementally, same as byte-based
+        //   parsers already do via `ParserBase._growNameDecodeBuffer()`. Without this,
+        //   only the much larger `maxStringLength` bound (enforced inside
+        //   `TextBuffer.finishCurrentSegment()`) applies until the whole name has
+        //   already been buffered.
+        //   Note: only updated when segment gets full (at which point `outPtr` is
+        //   always exactly `outBuf.length`), to keep the per-character loop tight.
+        int totalLen = 0;
 
         while (true) {
             if (_inputPtr >= _inputEnd) {
@@ -1872,6 +1885,8 @@ public class ReaderBasedJsonParser
 
             // Need more room?
             if (outPtr >= outBuf.length) {
+                totalLen += outBuf.length;
+                _streamReadConstraints.validateNameLength(totalLen);
                 outBuf = _textBuffer.finishCurrentSegment();
                 outPtr = 0;
             }
@@ -2098,10 +2113,16 @@ public class ReaderBasedJsonParser
 
     private String _handleOddName2(int startPtr, int hash, int[] codes) throws IOException
     {
-        _textBuffer.resetWithShared(_inputBuffer, startPtr, _inputPtr - startPtr);
+        // [core#1951] Validate before copying, as in `_parseName2()`
+        final int prefixLen = _inputPtr - startPtr;
+        _streamReadConstraints.validateNameLength(prefixLen);
+        _textBuffer.resetWithShared(_inputBuffer, startPtr, prefixLen);
         char[] outBuf = _textBuffer.getCurrentSegment();
         int outPtr = _textBuffer.getCurrentSegmentSize();
         final int maxCode = codes.length;
+        // 28-Jul-2026, tinyb0y: [core#1643] Same incremental `maxNameLength` check as
+        //   `_parseName2()` needs to apply to unquoted ("odd") names as well
+        int totalLen = 0;
 
         while (true) {
             if (_inputPtr >= _inputEnd) {
@@ -2125,6 +2146,8 @@ public class ReaderBasedJsonParser
 
             // Need more room?
             if (outPtr >= outBuf.length) {
+                totalLen += outBuf.length;
+                _streamReadConstraints.validateNameLength(totalLen);
                 outBuf = _textBuffer.finishCurrentSegment();
                 outPtr = 0;
             }
