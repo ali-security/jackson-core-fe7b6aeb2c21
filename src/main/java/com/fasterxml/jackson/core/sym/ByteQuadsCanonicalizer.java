@@ -1142,16 +1142,18 @@ public final class ByteQuadsCanonicalizer
     /* Note on hash calculation: we try to make it more difficult to
      * generate collisions automatically; part of this is to avoid
      * simple "multiply-add" algorithm (like JDK String.hashCode()),
-     * and add bit of shifting. And other part is to make this
-     * non-linear, at least for shorter symbols.
+     * and add bit of shifting. And other part is to mix quads
+     * non-linearly, for names of 3 or more quads.
      */
 
     // JDK uses 31; other fine choices are 33 and 65599, let's use 33
     // as it seems to give fewest collisions for us
     // (see [http://www.cse.yorku.ca/~oz/hash.html] for details)
     private final static int MULT = 33;
-    private final static int MULT2 = 65599;
-    private final static int MULT3 = 31;
+
+    // Multipliers for non-linear mixing of quads (constants from Murmur3)
+    private final static int MIX_MULT1 = 0xcc9e2d51;
+    private final static int MIX_MULT2 = 0x1b873593;
 
     public int calcHash(int q1)
     {
@@ -1185,21 +1187,11 @@ public final class ByteQuadsCanonicalizer
     }
 
     public int calcHash(int q1, int q2, int q3)
-    { // use same algorithm as multi-byte, tested to work well
-        int hash = q1 ^ _seed;
-        hash += (hash >>> 9);
-        hash *= MULT3;
-        hash += q2;
-        hash *= MULT;
-        hash += (hash >>> 15);
-        hash ^= q3;
-        // 26-Mar-2015, tatu: As per two-quad case, a short shift seems to help more here
-        hash += (hash >>> 4);
-
-        hash += (hash >>> 15);
-        hash ^= (hash << 9);
-
-        return hash;
+    { // use same algorithm as multi-quad
+        int hash = _mixQuad(_seed, q1);
+        hash = _mixQuad(hash, q2);
+        hash = _mixQuad(hash, q3);
+        return _finishHash(hash);
     }
 
     /**
@@ -1213,29 +1205,34 @@ public final class ByteQuadsCanonicalizer
         if (qlen < 4) {
             throw new IllegalArgumentException("qlen is too short, needs to be at least 4");
         }
-        /* And then change handling again for "multi-quad" case; mostly
-         * to make calculation of collisions less fun. For example,
-         * add seed bit later in the game, and switch plus/xor around,
-         * use different shift lengths.
-         */
-        int hash = q[0] ^ _seed;
-        hash += (hash >>> 9);
-        hash += q[1];
-        hash += (hash >>> 15);
-        hash *= MULT;
-        hash ^= q[2];
-        hash += (hash >>> 4);
-
-        for (int i = 3; i < qlen; ++i) {
-            int next = q[i];
-            next = next ^ (next >> 21);
-            hash += next;
+        // First 4 quads always exist: unrolled to avoid looping for 4-quad names
+        int hash = _mixQuad(_seed, q[0]);
+        hash = _mixQuad(hash, q[1]);
+        hash = _mixQuad(hash, q[2]);
+        hash = _mixQuad(hash, q[3]);
+        for (int i = 4; i < qlen; ++i) {
+            hash = _mixQuad(hash, q[i]);
         }
-        hash *= MULT2;
+        return _finishHash(hash);
+    }
 
-        // and finally shuffle some more once done
-        hash += (hash >>> 19);
-        hash ^= (hash << 5);
+    // 24-Dec-2026, tatu: [core#1938] mix each quad into (seed-dependent) state
+    //   non-linearly: otherwise changes in adjacent quads can cancel out for many seeds.
+    //   Mixing is done after adding quad so that all bits of the last one affect
+    //   low bits of hash (used as index), too
+    private static int _mixQuad(int hash, int quad)
+    {
+        hash ^= quad;
+        hash *= MIX_MULT1;
+        hash = Integer.rotateLeft(hash, 15);
+        return hash * MIX_MULT2;
+    }
+
+    // Final shuffling: mix higher bits into lower ones (used as index)
+    private static int _finishHash(int hash)
+    {
+        hash += (hash >>> 16);
+        hash ^= (hash >>> 4);
         return hash;
     }
 
